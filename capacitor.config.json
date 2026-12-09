@@ -1,0 +1,6 @@
+{
+  "appId": "com.comeaux.fieldinspection",
+  "appName": "Field Inspection",
+  "webDir": "www",
+  "ios": { "contentInset": "never" }
+}
