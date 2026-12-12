@@ -128,9 +128,26 @@ canvas{display:block; width:100%; height:100%}
   }
   .pbody{padding-bottom:max(12px,env(safe-area-inset-bottom,0px))}
 }
-/* Full screen hides the bar so the whole pane is drawing surface. */
+/* Full screen hides the bar so the whole pane is drawing surface. It is the
+   app's own mode, not only the browser's: Safari drops its full screen on a
+   downward swipe, and the sketch no longer drops with it. Only the Exit button
+   on the drawing ends it. */
+html,body{overscroll-behavior:none}
 body.imm .bar{display:none}
 body.imm .work{height:100%}
+/* the tools rail narrows in full screen, and can be put away altogether */
+@media (orientation:landscape) and (min-width:600px){
+  body.imm .panel{width:clamp(250px, 26vw, 300px)}
+}
+@media (min-width:820px){ body.imm .panel{width:clamp(250px, 26vw, 300px)} }
+body.notools .panel{display:none}
+.fbtn{
+  position:absolute; z-index:4; top:calc(8px + env(safe-area-inset-top,0px));
+  box-shadow:var(--shadow); background:var(--surface);
+}
+#immExit{left:8px; display:none}
+body.imm #immExit{display:inline-block}
+#toolsBtn{right:8px}
 #fsBtn{display:none}
 body.canfs #fsBtn{display:inline-block}
 
@@ -249,6 +266,10 @@ button, input, select{font-family:var(--f-sans); font-size:14px}
   font-family:var(--f-sans); min-height:36px;
 }
 .chip.on{background:var(--accent); border-color:var(--accent); color:#fff}
+.floorrow{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px;
+  padding-top:6px; border-top:1px dashed var(--line)}
+.floorlbl{font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-3)}
+.chip.lv.on{background:var(--live); border-color:var(--live)}
 .dlist{display:flex; flex-direction:column; gap:1px; padding:0 14px 4px}
 .drow{
   display:flex; align-items:center; gap:10px; padding:8px 0;
@@ -438,6 +459,8 @@ input.kpon{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
       <button class="btn sm" id="nbDone" title="Done" aria-label="Done">✓</button>
     </div>
     <div class="hint" id="hint"></div>
+    <button class="btn sm fbtn" id="immExit" type="button">Exit full screen</button>
+    <button class="btn sm fbtn" id="toolsBtn" type="button">Hide tools</button>
   </div>
 
   <div class="panel">
@@ -651,6 +674,19 @@ input.kpon{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
           </select>
         </div>
       </div>
+      <div class="row" style="margin-top:8px" id="eLevelRow">
+        <div class="fld">
+          <label for="eLevel">Floor (level) — rooms drawn in this area are on it</label>
+          <select id="eLevel">
+            <option value="">From the name</option>
+            <option value="BelowGradeOne">Basement / below grade</option>
+            <option value="LevelOne">1st floor</option>
+            <option value="LevelTwo">2nd floor</option>
+            <option value="LevelThree">3rd floor</option>
+            <option value="LevelFour">4th floor</option>
+          </select>
+        </div>
+      </div>
       <div class="row" style="margin-top:8px">
         <button class="btn sm" id="bCap" style="flex:1">Hide area name</button>
         <button class="btn sm" id="bShowAll" style="flex:1">Restore all text</button>
@@ -780,6 +816,10 @@ input.kpon{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
       </div>
       <div class="taggroups" id="tagGroups"></div>
       <div class="chips" id="tagChips"></div>
+      <div class="floorrow" id="tagFloorRow" hidden>
+        <span class="floorlbl">Floor</span>
+        <div class="chips" id="tagFloors"></div>
+      </div>
     </div>
     <div class="row">
       <button class="btn sm" id="phAll" aria-pressed="false" style="flex:1">Show all slots</button>
@@ -828,6 +868,10 @@ input.kpon{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
         </div>
         <div class="taggroups" id="edGroups"></div>
         <div class="chips" id="edChips"></div>
+        <div class="fld" id="edLevelRow" hidden>
+          <label for="edLevel">Floor</label>
+          <select id="edLevel"></select>
+        </div>
         <div class="fld">
           <label for="edNote">Note</label>
           <textarea id="edNote" rows="2"></textarea>
@@ -1044,16 +1088,71 @@ function keyAlive(k){
   if (kind === "cap")  return !!a.closed;
   return i < (a.closed ? a.pts.length : a.pts.length-1);
 }
+/* ---------------------------------------------------------------- levels --- */
+/* Which floor a part of the dwelling is on. Each floor area can be set
+   outright on the Areas tab; left on "From the name" it is read off the name
+   (Second Floor, Upper Level, Basement...), as it always was. Rooms take the
+   floor of the area they sit in, and a room photo carries the floor it was
+   tagged with, so a bedroom shot upstairs lands on the upstairs bedroom. */
+const LEVELS_ALL = [["BelowGradeOne","Basement"],["LevelOne","1st floor"],["LevelTwo","2nd floor"],
+                    ["LevelThree","3rd floor"],["LevelFour","4th floor"]];
+const LEVEL_NAME = {}; LEVELS_ALL.forEach(x => { LEVEL_NAME[x[0]] = x[1]; });
+const LIVING_TYPES = ["gla","below","unfin","nonstd"];
+const ROOM_SLOTS = ["UnitInteriorExhibitsImageList","UnitInteriorDefectsImageList","AboveGradeRoomSummaryImageList"];
+function areaLevel(a){
+  if (a && a.level && LEVEL_NAME[a.level]) return a.level;
+  const n = String(a && a.name || "").toLowerCase();
+  if ((a && a.type === "below") || /basement|lower level/.test(n)) return "BelowGradeOne";
+  if (/second|2nd|upper/.test(n)) return "LevelTwo";
+  if (/third|3rd/.test(n)) return "LevelThree";
+  if (/fourth|4th/.test(n)) return "LevelFour";
+  return "LevelOne";
+}
+/* the floors this house has: from the sketch, and from the stories answer */
+function jobLevels(){
+  const set = {};
+  st.areas.forEach(a => { if (a.closed && LIVING_TYPES.indexOf(a.type) >= 0) set[areaLevel(a)] = 1; });
+  let n = 0;
+  try { n = Math.min(4, +((D && D.StoriesCount) || 0) || 0); } catch(_){}   // answers may not be loaded yet
+  for (let i = 0; i < n; i++) set[LEVELS_ALL[i+1][0]] = 1;
+  return LEVELS_ALL.map(x => x[0]).filter(k => set[k]);
+}
+/* a room label's floor: the floor area it belongs to, or the one it sits in */
+function roomLevelOf(a, r){
+  if (a && LIVING_TYPES.indexOf(a.type) >= 0) return areaLevel(a);
+  const o = st.areas.find(b => b !== a && b.closed && b.pts.length > 2 &&
+                               LIVING_TYPES.indexOf(b.type) >= 0 && ptInPoly(r, b.pts));
+  return o ? areaLevel(o) : null;
+}
+const levelShort = k => k === "BelowGradeOne" ? "Bsmt" : (LEVEL_NAME[k] || "").replace(" floor", "");
+
+/* A wall that runs up and down gets its number turned to run with it, the way
+   a hand-drawn plan reads; across walls stay level. A stored 0 means "the
+   usual way for this wall", so every sketch already drawn picks it up. Turning
+   an up-and-down number level on purpose is stored as 360, which draws level
+   and is not mistaken for the default. */
+function dimVert(a,i){
+  const p1 = a.pts[i], p2 = a.pts[(i+1)%a.pts.length];
+  return !!(p1 && p2) && Math.abs(p2.y-p1.y) > Math.abs(p2.x-p1.x);
+}
+function dimAng(a,i){
+  const r = (a.dimRot && a.dimRot[i]) || 0;
+  if (r === 0) return dimVert(a,i) ? 270 : 0;
+  return r % 360;
+}
 function getRot(k){
   const {kind,ai,i}=parseKey(k); const a=st.areas[ai]; if(!a) return 0;
-  if (kind==="dim")  return a.dimRot[i]||0;
+  if (kind==="dim")  return dimAng(a,i);
   if (kind==="room") return (a.rooms[i] && a.rooms[i].rot)||0;
   return a.capRot||0;
 }
 function setRot(k,deg){
   const {kind,ai,i}=parseKey(k); const a=st.areas[ai]; if(!a) return;
   deg = ((Math.round(deg)%360)+360)%360;
-  if (kind==="dim") a.dimRot[i]=deg;
+  if (kind==="dim"){
+    const v = dimVert(a,i);
+    a.dimRot[i] = v ? (deg === 270 ? 0 : deg === 0 ? 360 : deg) : deg;
+  }
   else if (kind==="room"){ if (a.rooms[i]) a.rooms[i].rot=deg; }
   else a.capRot=deg;
 }
@@ -1087,6 +1186,10 @@ function reassign(k){
   if (kind !== "room") return { key:k, moved:null };
   const a = st.areas[ai], r = a && a.rooms[i];
   if (!r) return { key:k, moved:null };
+  /* still inside its own area: it stays there, even where another floor is
+     drawn over the same spot - otherwise a downstairs room nudged a little
+     jumped to the upstairs outline on top of it */
+  if (a.closed && a.pts.length > 2 && ptInPoly(r, a.pts)) return { key:k, moved:null };
   for (let n=st.areas.length-1; n>=0; n--){
     const b = st.areas[n];
     if (n !== ai && b.closed && b.pts.length > 2 && ptInPoly(r, b.pts)){
@@ -1435,7 +1538,7 @@ function draw(){
       const o = dimOff(a,i);
       drawLabel(K.dim(ai,i),
         { x:(p1.x+p2.x)/2 + o.dx, y:(p1.y+p2.y)/2 + o.dy },
-        a.dimRot[i]||0,
+        dimAng(a,i),
         [{ text: ft1(len), font:"600 "+fz(12)+fMono, color:C.dim }]);
     }
     if (a.closed && !a.capHide){
@@ -1945,6 +2048,7 @@ function roomList(){
     d.className = "item"; d.setAttribute("aria-current", sel === key);
     const nm = document.createElement("span");
     nm.className = "nm"; nm.textContent = r.text + "  " + (r.rot||0) + "°";
+    if (jobLevels().length > 1){ const lv = roomLevelOf(a, r); if (lv) nm.textContent += "  ·  " + LEVEL_NAME[lv]; }
     const rot = document.createElement("button");
     rot.className="btn sm"; rot.textContent="↻"; rot.title="Rotate 90°";
     rot.onclick = e => { e.stopPropagation(); r.rot = ((r.rot||0)+90)%360; roomList(); draw(); if(sel===key) selBar(); save(); };
@@ -1963,12 +2067,18 @@ function roomList(){
 $("eName").oninput = () => {
   const a = cur(); if (!a || lockedStop()) return;
   a.name = $("eName").value || "Area";
-  areaList(); draw(); save();
+  syncAreaFields(); areaList(); draw(); save();
 };
 $("eType").onchange = () => {
   const a = cur(); if (!a) return;
   a.type = $("eType").value;
-  areaList(); draw(); save();
+  syncAreaFields(); areaList(); draw(); save();
+};
+$("eLevel").onchange = () => {
+  const a = cur(); if (!a) return;
+  a.level = $("eLevel").value || "";
+  if (!a.level) delete a.level;
+  syncAreaFields(); areaList(); roomList(); save();
 };
 $("bNew").onclick = () => {
   if (lockedStop()) return;
@@ -2085,6 +2195,9 @@ function syncAreaFields(){
   const a = cur(); if (!a) return;
   $("eName").value = a.name;
   $("eType").value = a.type;
+  $("eLevelRow").hidden = LIVING_TYPES.indexOf(a.type) < 0;
+  $("eLevel").value = a.level || "";
+  $("eLevel").options[0].textContent = "From the name — " + LEVEL_NAME[areaLevel(Object.assign({}, a, { level:"" }))];
   $("bCap").textContent = a.capHide ? "Show area name" : "Hide area name";
   const hidden = (a.dimHide||[]).filter(Boolean).length + (a.capHide?1:0);
   $("bShowAll").disabled = hidden === 0;
@@ -2092,12 +2205,14 @@ function syncAreaFields(){
 }
 function areaList(){
   const box = $("areas"); box.innerHTML = "";
+  const multi = jobLevels().length > 1;
   st.areas.forEach((a,i) => {
     const d = document.createElement("div");
     d.className = "item"; d.setAttribute("aria-current", i===st.active);
     const sw = document.createElement("span"); sw.className = "swatch";
     sw.style.background = a.type==="gla" ? css("--accent") : css("--ink-3");
     const nm = document.createElement("span"); nm.className="nm"; nm.textContent = a.name;
+    if (multi && LIVING_TYPES.indexOf(a.type) >= 0) nm.textContent += "  ·  " + LEVEL_NAME[areaLevel(a)];
     const sq = document.createElement("span"); sq.className="sq";
     sq.textContent = a.closed ? netArea(a).toFixed(2) : "open";
     d.append(sw,nm,sq);
@@ -2817,7 +2932,7 @@ function sketchPayload(){
       unfinishedArea: +st.areas.filter(a=>a.type==="unfin" && a.closed).reduce((s,a)=>s+netArea(a),0).toFixed(2)
     },
     areas: st.areas.filter(a=>a.closed).map(a => ({
-      name: a.name, type: a.type, area: +netArea(a).toFixed(2), points: a.pts,
+      name: a.name, type: a.type, level: a.level || null, area: +netArea(a).toFixed(2), points: a.pts,
       caption: { offset: a.capOff, rotation: a.capRot||0, shown: !a.capHide },
       // every wall is exported with its true length; `shown` only says
       // whether the number is printed on the sketch
@@ -3632,14 +3747,38 @@ function fsPaint(){
     document.body.classList.add("canfs");
   else document.body.classList.add("canfs");   // the bar can always be hidden
 })();
+async function immOff(){
+  document.body.classList.remove("imm");
+  try {
+    if (fsOn()){
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    }
+  } catch(_){}
+  fsPaint();
+  setTimeout(() => { resize(); draw(); }, 120);
+}
+$("immExit").onclick = immOff;
+/* Hide tools gives the whole width to the plan for moving and checking it;
+   the same button brings the rail back to enter the next wall. */
+function toolsPaint(){
+  $("toolsBtn").textContent = document.body.classList.contains("notools") ? "Show tools" : "Hide tools";
+}
+$("toolsBtn").onclick = () => {
+  document.body.classList.toggle("notools");
+  toolsPaint();
+  setTimeout(() => { resize(); draw(); }, 60);
+};
+toolsPaint();
+/* A finger dragging on the plan is drawing or panning, never a page gesture -
+   without this Safari read a downward drag as "leave full screen" or "scroll". */
+cv.addEventListener("touchmove", e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+document.addEventListener("gesturestart", e => { if (e.target === cv) e.preventDefault(); });
 $("fsBtn").onclick = async () => {
   const el = fsEl();
   if (fsOn() || document.body.classList.contains("imm")){
-    document.body.classList.remove("imm");
-    try {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-    } catch(_){}
+    await immOff();
+    return;
   } else {
     document.body.classList.add("imm");
     try {
@@ -3650,10 +3789,11 @@ $("fsBtn").onclick = async () => {
   fsPaint();
   setTimeout(() => { resize(); draw(); }, 120);
 };
-document.addEventListener("fullscreenchange", () => {
-  if (!fsOn()) document.body.classList.remove("imm");
-  fsPaint(); setTimeout(() => { resize(); draw(); }, 120);
-});
+/* The browser leaving its full screen (a swipe, the Esc key) leaves the app's
+   own full screen alone: the bar stays hidden until Exit full screen. */
+const fsChanged = () => { fsPaint(); setTimeout(() => { resize(); draw(); }, 120); };
+document.addEventListener("fullscreenchange", fsChanged);
+document.addEventListener("webkitfullscreenchange", fsChanged);
 /* Turning the iPad changes the canvas before the browser has settled on its
    new size, so the refit waits a beat. */
 window.addEventListener("orientationchange", () => setTimeout(() => { resize(); draw(); }, 300));
@@ -4007,10 +4147,21 @@ function tagGroups(){
     g.push(["From sketch",
       rooms.map(n => [n, "UnitInteriorExhibitsImageList"]).sort(byLabel)]);
   }
+  /* each outbuilding on the sketch is a tag of its own, by the name it has on
+     the sketch, so its photo can be told apart from the next building's */
+  const og = g.find(x => x[0] === "Outbuildings");
+  if (og){
+    const have = n => og[1].some(t => t[0].toLowerCase() === n.toLowerCase());
+    st.areas.filter(a => a.closed && a.type === "outb" && a.name).forEach(a => {
+      if (!have(a.name)) og[1].unshift([a.name, "OutbuildingExhibitsImageList"]);
+      if (!have(a.name + " interior")) og[1].splice(1, 0, [a.name + " interior", "OutbuildingExhibitsImageList"]);
+    });
+  }
   return g;
 }
 
 let curLabel = "";
+let curLevel = "";            // the floor the next room photo is on; "" = not said
 let tagGroup = "Subject";
 let edGroup  = "Subject";
 
@@ -4039,7 +4190,26 @@ function paintTags(groupsEl, chipsEl, groupName, isOn, onPick, onGroup){
     chipsEl.appendChild(c);
   });
 }
+/* Shown once the house has more than one floor, and only while the next photo
+   is a room photo: tap the floor, then shoot every room on it. */
+function paintFloors(){
+  const lv = jobLevels();
+  if (curLevel && lv.indexOf(curLevel) < 0) lv.push(curLevel);
+  const show = lv.length > 1 && ROOM_SLOTS.indexOf(curSlot) >= 0;
+  $("tagFloorRow").hidden = !show;
+  const box = $("tagFloors"); box.innerHTML = "";
+  if (!show) return;
+  LEVELS_ALL.map(x => x[0]).filter(k => lv.indexOf(k) >= 0).forEach(k => {
+    const c = document.createElement("button");
+    c.type = "button";
+    c.className = "chip lv" + (curLevel === k ? " on" : "");
+    c.textContent = LEVEL_NAME[k];
+    c.onclick = () => { curLevel = curLevel === k ? "" : k; renderPhotos(); savePhotoMeta(); };
+    box.appendChild(c);
+  });
+}
 function paintShootTags(){
+  paintFloors();
   paintTags($("tagGroups"), $("tagChips"), tagGroup,
     t => t[0] === curLabel && t[1] === curSlot,
     t => {
@@ -4453,6 +4623,7 @@ async function addFiles(list){
       const rec = {
         id: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2,7),
         slot: curSlot, label: curLabel, note: "",
+        level: (curLevel && ROOM_SLOTS.indexOf(curSlot) >= 0) ? curLevel : null,
         ord: Date.now() + n,
         takenAt: new Date().toISOString(),
         w: big.w, h: big.h, bytes: buf.byteLength,
@@ -4523,6 +4694,7 @@ async function zipRead(file){
 /* an area as the sketch keeps it, from the shape inspection.json stores */
 function areaFromExport(a){
   const o = mkArea(a.name || "Area", a.type || "gla");
+  if (a.level && LEVEL_NAME[a.level]) o.level = a.level;
   o.pts = (a.points || []).map(p => ({ x:+p.x, y:+p.y }));
   o.closed = true;
   const dims = a.dimensions || [];
@@ -4616,7 +4788,14 @@ async function restorePackage(file){
      sections and the next export files them the same way. */
   const pics = names.filter(n => /\.(jpe?g|png|webp|heic|heif)$/i.test(n) &&
                                  /(^|\/)(photos|Images)\//i.test(n));
-  const keepSlot = curSlot, keepLabel = curLabel;
+  const keepSlot = curSlot, keepLabel = curLabel, keepLevel = curLevel;
+  /* the floor each room photo was tagged with, where the bundle says */
+  const lvByFile = {};
+  if (payload && payload.photos && typeof payload.photos === "object"){
+    Object.keys(payload.photos).forEach(k => (payload.photos[k] || []).forEach(f => {
+      if (f && f.file && f.level) lvByFile[String(f.file).replace(/^.*\//, "")] = f.level;
+    }));
+  }
   let added = 0, skipped = 0;
   for (let i = 0; i < pics.length; i++){
     const n = pics[i];
@@ -4627,14 +4806,14 @@ async function restorePackage(file){
        outline it is the only record of the plan, and it stays. */
     if (tag.slot === "SketchImageList" && sketchBack) continue;
     note.textContent = "Restoring photo " + (i + 1) + " of " + pics.length + "…";
-    curSlot = tag.slot; curLabel = tag.label;
+    curSlot = tag.slot; curLabel = tag.label; curLevel = lvByFile[n.replace(/^.*\//, "")] || "";
     const type = /\.png$/i.test(n) ? "image/png" : /\.webp$/i.test(n) ? "image/webp" : "image/jpeg";
     try {
       await addFiles([new File([z[n]], n.replace(/^.*\//, ""), { type })]);
       added++;
     } catch(_){ skipped++; }
   }
-  curSlot = keepSlot; curLabel = keepLabel;
+  curSlot = keepSlot; curLabel = keepLabel; curLevel = keepLevel;
   savePhotoMeta();
   afterJobLoad();
   setScreen(sketchBack ? "sketch" : "data");
@@ -4773,39 +4952,79 @@ function breakdownLayout(bd){
   const n = Math.max(left.length, right.length);
   return { left, right, h: BD_PAD*2 + n*BD_LH };
 }
-/* Drawn in page pixels; the caller has already scaled the context. */
-function drawBreakdown(cx, top, cw, BL){
+/* The figures under the plan are held to the bottom of the page (about 30% of
+   it), so the plan keeps the rest. They are fitted, not cropped: the summary
+   stays in one column and the breakdown flows into as many columns beside it
+   as the width allows, at the largest size that fits - a long outline with a
+   dozen pieces goes to two columns rather than pushing the page taller.
+   Measured in page pixels at size 1; f is the size it is drawn at. */
+const BD_SUMW = 400, BD_COLW = 196, BD_GAP = 34;
+function breakdownPlan(BL, pageW, bandH){
+  const pieces = BL.right.slice(1);              // without the title
+  /* blocks: one area each, kept whole where a column has room for it */
+  const blocks = [];
+  pieces.forEach(l => {
+    if (l.t === "blank") return;
+    if (l.t === "name") blocks.push({ head:l, lines:[l] });
+    else if (blocks.length) blocks[blocks.length-1].lines.push(l);
+  });
+  const flow = cap => {
+    const cols = [[BL.right[0]]];
+    let col = cols[0];
+    blocks.forEach(bk => {
+      const need = bk.lines.length + (col.length > 1 ? 1 : 0);
+      if (col.length + need > cap && col.length > 1 && bk.lines.length <= cap){
+        col = []; cols.push(col);
+      } else if (col.length > 1) col.push({ t:"blank" });
+      bk.lines.forEach((l, k) => {
+        if (col.length >= cap){
+          col = []; cols.push(col);
+          if (k > 0) col.push({ t:"name", s:bk.head.s + " (cont.)" });
+        }
+        col.push(l);
+      });
+    });
+    return cols;
+  };
+  for (let h = bandH; h < 4000; h += 20){
+    for (let f = 1.2; f >= 0.84; f -= 0.02){
+      const cap = Math.floor(((h - 12)/f - 2*BD_PAD) / BD_LH);   // a margin under the last line
+      if (cap < 6 || BL.left.length > cap) continue;
+      const cols = flow(cap);
+      const w = BD_SUMW + cols.length*(BD_GAP + BD_COLW);
+      if (w*f > pageW - 40) continue;
+      const rows = Math.max(BL.left.length, ...cols.map(c => c.length));
+      return { f, cols, w, h, used: (2*BD_PAD + rows*BD_LH)*f };
+    }
+  }
+  const cols = flow(1e6);
+  return { f:0.84, cols, w: BD_SUMW + BD_GAP + BD_COLW, h: bandH, used: bandH };
+}
+function drawBreakdown(cx, top, pageW, BL, P){
   const MONO = '"IBM Plex Mono", ui-monospace, Menlo, monospace';
   const SANS = '"IBM Plex Sans", system-ui, sans-serif';
   const INK = "#10151c", MID = "#4a5159", LINE = "#c9cdc8";
-  /* Two columns of fixed width, centred under the plan: a block of figures
-     that stretched with the drawing would leave the numbers stranded at
-     opposite edges of a wide sketch. */
-  const gap = 40;
-  const fit = Math.max(260, Math.min(740, cw - 24));
-  const colW = Math.max(240, Math.min(430, Math.round((fit - gap) * 0.585)));
-  const rw   = Math.max(190, Math.min(310, fit - gap - colW));
-  const x0 = Math.max(12, Math.round((cw - (colW + gap + rw))/2));
-  const rx = x0 + colW + gap;
-  const cCode = x0, cDesc = x0 + 46, cNet = x0 + colW - 86, cTot = x0 + colW;
+  const f = P.f;
+  const left0 = Math.round((pageW - P.w*f)/2);
 
   cx.save();
-  /* the same ground as the plan above, so the exhibit reads as one page */
-  let paper = "#ffffff";
-  try { paper = css("--sketch") || paper; } catch(_){}
-  cx.fillStyle = paper;
-  cx.fillRect(0, top, cw, BL.h);
   cx.strokeStyle = LINE; cx.lineWidth = 1;
-  cx.beginPath(); cx.moveTo(x0, top + 0.5); cx.lineTo(cw - x0, top + 0.5); cx.stroke();
+  cx.beginPath(); cx.moveTo(20, top + 0.5); cx.lineTo(pageW - 20, top + 0.5); cx.stroke();
+  /* centred in the band it was given, so a short list does not hang at the top */
+  const slack = Math.max(0, P.h - P.used);
+  cx.translate(left0, top + Math.min(slack/2, 24*f));
+  cx.scale(f, f);
   cx.textBaseline = "alphabetic";
 
-  const rule = (y, a, b) => {          // y is where the line sits, not a baseline
+  const colW = BD_SUMW;
+  const cCode = 0, cDesc = 46, cNet = colW - 86, cTot = colW;
+  const rule = (y, a, b) => {
     cx.strokeStyle = LINE; cx.lineWidth = 1;
     cx.beginPath(); cx.moveTo(a, y + 0.5); cx.lineTo(b, y + 0.5); cx.stroke();
   };
   const put = (txt, x, y, align) => { cx.textAlign = align || "left"; cx.fillText(txt, x, y); };
 
-  let y = top + BD_PAD + 11;
+  let y = BD_PAD + 11;
   BL.left.forEach(l => {
     if (l.t === "title"){
       cx.fillStyle = INK; cx.font = '700 11px ' + SANS;
@@ -4836,24 +5055,29 @@ function drawBreakdown(cx, top, cw, BL){
     y += BD_LH;
   });
 
-  y = top + BD_PAD + 11;
-  BL.right.forEach(l => {
-    if (l.t === "title"){
-      cx.fillStyle = INK; cx.font = '700 11px ' + SANS;
-      put(l.s, rx, y);
-    } else if (l.t === "name"){
-      cx.fillStyle = INK; cx.font = '700 10.5px ' + SANS;
-      put(l.s, rx, y);
-    } else if (l.t === "piece"){
-      cx.fillStyle = INK; cx.font = '11px ' + MONO;
-      put(trim1(l.p.w) + " × " + trim1(l.p.h) + (l.p.slant ? " avg" : ""), rx + 16, y);
-      put(num2(l.p.a), rx + rw, y, "right");
-    } else if (l.t === "net"){
-      cx.fillStyle = INK; cx.font = '600 11px ' + MONO;
-      rule(y - 10, rx + rw - 80, rx + rw);
-      put(num2(l.v), rx + rw, y, "right");
-    }
-    y += BD_LH;
+  P.cols.forEach((col, ci) => {
+    const rx = colW + BD_GAP + ci*(BD_COLW + BD_GAP), rw = BD_COLW;
+    let yy = BD_PAD + 11;
+    col.forEach(l => {
+      if (l.t === "title"){
+        cx.fillStyle = INK; cx.font = '700 11px ' + SANS;
+        put(l.s, rx, yy);
+      } else if (l.t === "name"){
+        cx.fillStyle = INK; cx.font = '700 10.5px ' + SANS;
+        let t = l.s;
+        while (t.length > 6 && cx.measureText(t).width > rw) t = t.slice(0, -1);
+        put(t === l.s ? t : t + "…", rx, yy);
+      } else if (l.t === "piece"){
+        cx.fillStyle = INK; cx.font = '11px ' + MONO;
+        put(trim1(l.p.w) + " × " + trim1(l.p.h) + (l.p.slant ? " avg" : ""), rx + 12, yy);
+        put(num2(l.p.a), rx + rw, yy, "right");
+      } else if (l.t === "net"){
+        cx.fillStyle = INK; cx.font = '600 11px ' + MONO;
+        rule(yy - 10, rx + rw - 76, rx + rw);
+        put(num2(l.v), rx + rw, yy, "right");
+      }
+      yy += BD_LH;
+    });
   });
   cx.restore();
 }
@@ -4871,19 +5095,27 @@ function sketchToPhoto(){
                                       e => { sketchJob = null; throw e; });
   return sketchJob;
 }
-async function sketchToPhotoNow(){
-  if (!st.areas.filter(a => a.closed).length) return;
-  /* The plan is laid out about 900 page pixels across and rendered three times
-     over, so the file stays around 3000 pixels wide while the lettering is
-     half as large again relative to the drawing as it was - which is what
-     decides whether it survives the report shrinking and compressing it. */
-  const scale = 3, EX = 1.35, BF = 1.3, M = 18;
+/* Draws the report picture of whatever outline is in st.areas, onto a canvas
+   of its own, and puts the screen back exactly as it was. It is synchronous on
+   purpose: drawSketchFrom swaps another job's outline in for the length of
+   this call, and nothing else (a save, a backup) can run in the middle. */
+function drawSketchCanvas(){
+  if (!st.areas.filter(a => a.closed).length) return null;
+  /* The picture is a letter-size page, 850 x 1100 page pixels rendered three
+     times over (2550 x 3300). The plan gets the top 70% and is drawn as large
+     as that allows; the area figures get the bottom 30%. The lettering on the
+     plan is a little smaller relative to the page than before, so walls,
+     numbers and names have room between them. */
+  const scale = 3, EX = 1.15, M = 22;
+  const PW = 850, PLAN_H = 770, BAND_H = 330;
   const all = st.areas.flatMap(a => a.pts);
   const xs = all.map(p=>p.x), ys = all.map(p=>p.y);
   const wPts = Math.max(1, Math.max(...xs)-Math.min(...xs));
   const hPts = Math.max(1, Math.max(...ys)-Math.min(...ys));
-  const s = Math.max(5, Math.min(900/wPts, 640/hPts));
-  const BD = breakdownLayout(breakdown());       // the block that goes underneath
+  const AW = PW - 2*M, AH = PLAN_H - 2*M;
+  const BD = breakdownLayout(breakdown());
+  const BP = breakdownPlan(BD, PW, BAND_H);
+  const bandH = Math.max(BAND_H, Math.ceil(BP.h));
 
   const keepView = { s:st.view.s, ox:st.view.ox, oy:st.view.oy };
   const keepW = W, keepH = H, keepSel = sel, keepWall = selWall, keepTip = tip;
@@ -4897,40 +5129,60 @@ async function sketchToPhotoNow(){
     exporting = true; EXF = EX;
     sel = null; selWall = -1; tip = null;
 
-    /* First pass on scratch: measure where everything actually lands - walls,
-       dimensions, room names and area captions, wherever they were dragged -
-       so nothing is cut off at the edge of the picture. */
+    /* Measure on scratch where everything lands - walls, dimensions, room
+       names, captions, wherever they were dragged. The lettering does not grow
+       with the plan, so the scale is found in a few rounds: size the plan to
+       what is left once the lettering's overhang is allowed for, measure
+       again, repeat. */
     const scratch = document.createElement("canvas"); scratch.width = scratch.height = 1;
     ctx = scratch.getContext("2d");
     W = 1; H = 0;
-    st.view.s = s; st.view.ox = -Math.min(...xs)*s; st.view.oy = -Math.min(...ys)*s;
-    draw();
+    let x0, x1, y0, y1;
+    const measure = s => {
+      st.view.s = s; st.view.ox = -Math.min(...xs)*s; st.view.oy = -Math.min(...ys)*s;
+      draw();
+      x0 = Infinity; x1 = -Infinity; y0 = Infinity; y1 = -Infinity;
+      const take = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+      all.forEach(p => { const q = S(p); take(q.x, q.y); });
+      hits.forEach(h => {
+        const r = h.rot*Math.PI/180, cs = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
+        const hw = (h.w*cs + h.h*sn)/2, hh = (h.w*sn + h.h*cs)/2;
+        take(h.sx - hw, h.sy - hh); take(h.sx + hw, h.sy + hh);
+      });
+    };
+    let s = Math.max(2, Math.min(AW/wPts, AH/hPts));
+    for (let k = 0; k < 5; k++){
+      measure(s);
+      const bw = x1 - x0, bh = y1 - y0;
+      if (bw <= AW + 0.5 && bh <= AH + 0.5 && k > 0) break;
+      const ovx = Math.max(0, bw - wPts*s), ovy = Math.max(0, bh - hPts*s);
+      const next = Math.max(2, Math.min((AW - ovx)/wPts, (AH - ovy)/hPts));
+      if (Math.abs(next - s) < 0.01) break;
+      s = next;
+    }
+    measure(s);
     freeCanvas(scratch);
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    const take = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
-    all.forEach(p => { const q = S(p); take(q.x, q.y); });
-    hits.forEach(h => {
-      const r = h.rot*Math.PI/180, cs = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
-      const hw = (h.w*cs + h.h*sn)/2, hh = (h.w*sn + h.h*cs)/2;
-      take(h.sx - hw, h.sy - hh); take(h.sx + hw, h.sy + hh);
-    });
-    const W2 = Math.ceil(x1 - x0) + 2*M, H2 = Math.ceil(y1 - y0) + 2*M;
-    const CW = Math.max(W2, 860);                  // room for two columns of figures
-    const BH = Math.ceil(BD.h*BF) + 8;
+    const bw = x1 - x0, bh = y1 - y0;
+    /* a plan whose lettering alone overfills the space is shrunk whole */
+    const fitK = Math.min(1, AW/Math.max(1, bw), AH/Math.max(1, bh));
 
     c = document.createElement("canvas");
-    c.width = CW*scale; c.height = (H2 + BH)*scale;
-    ctx = c.getContext("2d"); ctx.setTransform(scale,0,0,scale,0,0);
-    const ox1 = st.view.ox, oy1 = st.view.oy;
-    W = CW; H = H2;
-    st.view.ox = ox1 - x0 + M + (CW - W2)/2;
-    st.view.oy = H2 + oy1 + y0 - M;
-    draw();
+    c.width = PW*scale; c.height = (PLAN_H + bandH)*scale;
+    ctx = c.getContext("2d");
+    ctx.setTransform(scale,0,0,scale,0,0);
     ctx.fillStyle = css("--sketch") || "#ffffff";
-    ctx.fillRect(0, H2, CW, BH);
-    ctx.save(); ctx.scale(BF, BF);
-    drawBreakdown(ctx, H2/BF, CW/BF, BD);
+    ctx.fillRect(0, 0, PW, PLAN_H + bandH);
+    const ox1 = st.view.ox, oy1 = st.view.oy;
+    const pw = PW/fitK, ph = PLAN_H/fitK;            // the plan's own page, before shrinking
+    W = pw; H = ph;
+    const tx = (pw - bw)/2, ty = (ph - bh)/2;
+    st.view.ox = ox1 - x0 + tx;
+    st.view.oy = ph + oy1 + y0 - ty;
+    ctx.save(); ctx.scale(fitK, fitK);
+    draw();
     ctx.restore();
+    ctx.setTransform(scale,0,0,scale,0,0);
+    drawBreakdown(ctx, PLAN_H, PW, BD, Object.assign({}, BP, { h: bandH }));
   } finally {
     exporting = false; EXF = 1;
     ctx = realCtx;
@@ -4941,10 +5193,29 @@ async function sketchToPhotoNow(){
     sel = keepSel; selWall = keepWall; tip = keepTip;
     draw();
   }
+  return c;
+}
+async function canvasPng(c){
   const blob = await new Promise(r => c.toBlob(r, "image/png"));
-  const cw = c.width, chh = c.height;
+  const w = c.width, h = c.height;
   freeCanvas(c);
-  if (!blob) return;
+  return blob ? { blob, w, h } : null;
+}
+/* The sketch picture of an outline that is not the open job's - one that came
+   in from the iPad without its picture. */
+async function drawSketchFrom(areas){
+  const keepAreas = st.areas, keepActive = st.active;
+  let c = null;
+  try { st.areas = areas; st.active = 0; c = drawSketchCanvas(); }
+  finally { st.areas = keepAreas; st.active = keepActive; draw(); }
+  return c ? canvasPng(c) : null;
+}
+async function sketchToPhotoNow(){
+  const c = drawSketchCanvas();
+  if (!c) return;
+  const got = await canvasPng(c);
+  if (!got) return;
+  const blob = got.blob, cw = got.w, chh = got.h;
   const th = await shrink(new File([blob], "s.png", {type:"image/png"}), 360, 0.75);
 
   /* Every sketch exhibit on file goes, not just the ones this made: the
@@ -5002,6 +5273,8 @@ function renderPhotos(){
   $("phFill").style.width = (st2.need ? st2.got/st2.need*100 : 0) + "%";
   $("phFill").style.background = st2.got >= st2.need ? css("--area") : css("--live");
   $("curSlot").textContent = (curLabel ? curLabel + "  \u2192  " : "") + SLOT_NAME[curSlot];
+  const lvNow = curLevel && ROOM_SLOTS.indexOf(curSlot) >= 0 && jobLevels().length > 1 ? curLevel : "";
+  if (lvNow && curLabel) $("curSlot").textContent = $("curSlot").textContent.replace(curLabel, curLabel + " (" + LEVEL_NAME[lvNow] + ")");
   paintShootTags();
   if (typeof renderShare === "function") renderShare();   // Send depends on the count
 }
@@ -5020,6 +5293,7 @@ function renderSlot(k){
 
   if (mine.length){
     const g = document.createElement("div"); g.className = "pgrid";
+    const multiLv = jobLevels().length > 1 || mine.some(p => p.level);
     mine.forEach(p => {
       const t = document.createElement("button");
       t.className = "pthumb" + (p.unread ? " unread" : ""); t.type = "button";
@@ -5027,7 +5301,7 @@ function renderSlot(k){
       const u = thumbUrl(p);
       t.innerHTML = (u && !p.unread
           ? '<img alt="' + (p.label || SLOT_NAME[k]) + '" src="' + u + '">' : "") +
-        (p.label ? '<span>' + p.label + '</span>' : "");
+        (p.label ? '<span>' + p.label + (p.level && multiLv ? ' · ' + levelShort(p.level) : "") + '</span>' : "");
       t.onclick = () => openEditor(p.id);
       g.appendChild(t);
     });
@@ -5056,6 +5330,13 @@ function openEditor(id){
   const g = tagGroups().find(x => x[1].some(t => t[1] === p.slot));
   edGroup = g ? g[0] : edGroup;
   paintEdTags();
+  const lv = jobLevels();
+  if (p.level && lv.indexOf(p.level) < 0) lv.push(p.level);
+  const es = $("edLevel"); es.innerHTML = "";
+  es.appendChild(new Option("Not said", ""));
+  LEVELS_ALL.forEach(x => { if (lv.indexOf(x[0]) >= 0) es.appendChild(new Option(x[1], x[0])); });
+  es.value = p.level || "";
+  $("edLevelRow").hidden = !(lv.length > 1 || p.level);
   $("edMeta").textContent = p.w + "×" + p.h + " · " +
     Math.round(p.bytes/1024) + " KB · " + new Date(p.takenAt).toLocaleString();
   $("sheet").hidden = false;
@@ -5070,6 +5351,7 @@ $("edSave").onclick = async () => {
   p.label = $("edLabel").value.trim();
   p.note  = $("edNote").value.trim();
   p.slot  = $("edSlot").value;
+  p.level = (ROOM_SLOTS.indexOf(p.slot) >= 0 && $("edLevel").value) ? $("edLevel").value : null;
   await pPut(p);
   $("sheet").hidden = true; renderPhotos(); savePhotoMeta();
 };
@@ -5144,7 +5426,7 @@ function photoManifest(){
   const bySlot = {};
   PH.forEach(p => {
     (bySlot[p.slot] = bySlot[p.slot] || []).push({
-      file: p.file, label: p.label || null, note: p.note || null,
+      file: p.file, label: p.label || null, note: p.note || null, level: p.level || null,
       takenAt: p.takenAt, width: p.w, height: p.h,
       source: p.auto ? "sketch" : "camera"
     });
@@ -5391,7 +5673,7 @@ $("phAll").onclick = () => {
 function savePhotoMeta(){
   try {
     localStorage.setItem("fieldsketch.photoslot",
-      JSON.stringify({ slot:curSlot, label:curLabel, group:tagGroup }));
+      JSON.stringify({ slot:curSlot, label:curLabel, group:tagGroup, level:curLevel }));
   } catch(_){}
   touchJobSoon();
 }
@@ -5402,6 +5684,7 @@ async function loadPhotos(){
       const o = raw.charAt(0) === "{" ? JSON.parse(raw) : { slot: raw };
       if (o.slot && SLOT_NAME[o.slot]) curSlot = o.slot;
       if (typeof o.label === "string") curLabel = o.label;
+      if (typeof o.level === "string" && (o.level === "" || LEVEL_NAME[o.level])) curLevel = o.level;
       if (o.group) tagGroup = o.group;
     }
   } catch(_){}
@@ -5610,6 +5893,47 @@ function addDwellingCopies(list, files, dir, fileNo){
     }
   });
 }
+/* The outbuilding section of the report takes its picture the way Appraise-It's
+   own export gives it: an OutbuildingExhibit image with no caption (B267556,
+   a Workshop, 534 sq ft). A captioned one is filed with the photo pages
+   instead, which is why outbuilding photos never reached the section. So each
+   outbuilding drawn on the sketch gets an uncaptioned copy of its main photo -
+   the outside before the inside - and those copies lead, in the same order
+   as the outbuildings, so the first goes with the first building's gross
+   building area. The captioned originals stay for the photo pages. */
+const OUTB_SLOT = "OutbuildingExhibitsImageList";
+function outbOfPhoto(p, outbs){
+  if (!outbs.length) return -1;
+  const lab = String(p.label || "").toLowerCase().trim();
+  let best = -1, bestLen = 0;
+  outbs.forEach((a, i) => {
+    const n = String(a.name || "").toLowerCase().trim();
+    if (n && lab.indexOf(n) >= 0 && n.length > bestLen){ best = i; bestLen = n.length; }
+  });
+  if (best >= 0) return best;
+  const t = outbTypeOf(p.label);
+  const same = [];
+  outbs.forEach((a, i) => { if (outbTypeOf(a.name) === t) same.push(i); });
+  if (t !== "Other" && same.length === 1) return same[0];
+  return outbs.length === 1 ? 0 : -1;
+}
+function addOutbuildingCopies(list, files, dir, fileNo, areas){
+  const outbs = (areas || []).filter(a => a.type === "outb");
+  const inside = p => /interior|inside/i.test(p.label || "");
+  outbs.forEach((a, oi) => {
+    const mine = list.filter(p => p.slot === OUTB_SLOT && !p.outbLead && outbOfPhoto(p, outbs) === oi);
+    if (!mine.length) return;
+    const src = mine.find(p => !inside(p)) || mine[0];
+    const srcFile = files.find(e => e.name === dir + src.file);
+    if (!srcFile) return;
+    const ext = (src.file.split(".").pop() || "jpg");
+    let k = oi + 1, name;
+    do { name = safeName((fileNo || "inspection") + "_OutbuildingExhibit_" + k) + "." + ext; k += 10; }
+    while (files.some(e => e.name === dir + name));
+    files.push({ name: dir + name, data: srcFile.data.slice ? srcFile.data.slice() : srcFile.data });
+    list.push({ file: name, slot: OUTB_SLOT, label: "", outbLead: oi + 1 });
+  });
+}
 /* The dwelling front and rear slots have their own dropdown for which view it
    is, so a caption there just repeats it - Appraise-It's own export leaves both
    blank. Every other photo keeps its caption. */
@@ -5646,14 +5970,7 @@ function mismoReport(payload, photos){
      room and for the level breakdown, so the two can never disagree - a room
      drawn upstairs was being filed on the first floor while the sketch itself
      reported a second. */
-  const levelOfArea = a => {
-    const n = String(a && a.name || "").toLowerCase();
-    if ((a && a.type === "below") || /basement|lower level/.test(n)) return "BelowGradeOne";
-    if (/second|2nd|upper/.test(n)) return "LevelTwo";
-    if (/third|3rd/.test(n)) return "LevelThree";
-    if (/fourth|4th/.test(n)) return "LevelFour";
-    return "LevelOne";
-  };
+  const levelOfArea = a => areaLevel(a);
   const roomList = [];
   const skAreas = payload.sketch && payload.sketch.areas || [];
   const LIVING_T = ["gla", "below", "unfin", "nonstd"];
@@ -5699,13 +6016,30 @@ function mismoReport(payload, photos){
        It gets a room of its own instead. */
     if (!rooms){
       const made = { name:s.base || p.label, type:roomTypeOf(s.base || p.label),
-                     level:"LevelOne", imgs:[] };
+                     level:p.level || "LevelOne", imgs:[] };
       roomList.push(made);
       rooms = byKey[key] = [made];
     }
-    const idx = (s.num >= 1 && rooms[s.num - 1]) ? s.num - 1 : Math.min(used[key] || 0, rooms.length - 1);
-    used[key] = (used[key] || 0) + 1;
-    rooms[idx].imgs.push(mImg(mClaim(p)));
+    /* A photo tagged with a floor goes to a room of its kind on that floor. A
+       room made from the answered counts has no floor yet, so the first photo
+       that needs one gives it its floor. Only where neither exists does the
+       photo go to the same kind of room on another floor. */
+    const L = p.level || "";
+    let pool = rooms;
+    if (L){
+      const same = rooms.filter(r => r.level === L);
+      const want = s.num >= 1 ? s.num : (used[key + "|" + L] || 0) + 1;
+      while (same.length < want){
+        const free = rooms.find(r => !r.level);
+        if (!free) break;
+        free.level = L; same.push(free);
+      }
+      if (same.length) pool = same;
+    }
+    const uk = key + "|" + (pool === rooms ? "" : L);
+    const idx = (s.num >= 1 && pool[s.num - 1]) ? s.num - 1 : Math.min(used[uk] || 0, pool.length - 1);
+    used[uk] = (used[uk] || 0) + 1;
+    pool[idx].imgs.push(mImg(mClaim(p)));
   });
   /* The report keeps an update checkbox on each kitchen and bathroom row, and
      reads it from the room itself. Children follow Appraise-It's own export,
@@ -6086,7 +6420,7 @@ function mismoReport(payload, photos){
                          p.slot === "OutbuildingDefectsImageList";
   const outbPics = general.filter(isOutbPic);
   if (outbPics.length > 1){
-    const rank = p => /interior|inside/i.test(p.label || "") ? 1 : 0;
+    const rank = p => p.outbLead ? p.outbLead - 1000 : /interior|inside/i.test(p.label || "") ? 1 : 0;
     outbPics.sort((a, b) => rank(a) - rank(b));
     let n = 0;
     general = general.map(p => isOutbPic(p) ? outbPics[n++] : p);
@@ -6308,7 +6642,7 @@ async function buildMismo(){
       p.unread = false;
 
       files.push({ name: "Images/" + file, data: got.data });
-      photos.push({ file, slot: p.slot, label: p.label || "", bytes: got.data });
+      photos.push({ file, slot: p.slot, label: p.label || "", level: p.level || null, bytes: got.data });
     }
 
     /* The dwelling exterior page wants a picture of the front. The front shot
@@ -6321,6 +6655,7 @@ async function buildMismo(){
        exterior tag - a real second file, because two references to one image
        is not something the receiving report accepts. */
     addDwellingCopies(photos, files, "Images/", D.FileNumber);
+    addOutbuildingCopies(photos, files, "Images/", D.FileNumber, payload.sketch && payload.sketch.areas);
     photos.forEach(p => { delete p.bytes; });
 
     stage = "Report.xml";
@@ -6339,6 +6674,58 @@ async function buildMismo(){
    The earlier empty export (no images, SketchExistsIndicator false) gave no
    clue why; this names the job, counts what is in it, and repairs the one
    thing it can - a finalized sketch whose picture is missing. */
+/* On a house with more than one floor: room photos with no floor said, and
+   photos tagged for a floor whose sketch has no room of that kind. */
+function levelNotes(){
+  const out = [];
+  if (jobLevels().length < 2) return out;
+  const rp = PH.filter(p => ROOM_SLOTS.indexOf(p.slot) >= 0 && p.label);
+  const none = rp.filter(p => !p.level);
+  if (none.length) out.push(none.length + " room photo" + (none.length === 1 ? " has" : "s have") +
+    " no floor (" + none.slice(0, 4).map(p => p.label).join(", ") + (none.length > 4 ? "…" : "") +
+    ") - open " + (none.length === 1 ? "it" : "each") + " on the Photos screen and pick the floor, " +
+    "or " + (none.length === 1 ? "it goes" : "they go") + " to the first room of that kind.");
+  const onSketch = [];
+  st.areas.forEach(a => a.rooms.forEach(r => {
+    const lv = roomLevelOf(a, r);
+    if (lv) onSketch.push({ t: roomTypeOf(r.text), lv });
+  }));
+  const miss = {};
+  rp.filter(p => p.level).forEach(p => {
+    const t = roomTypeOf(String(p.label).replace(/[\s#_-]*\d+$/, ""));
+    const ofType = onSketch.filter(r => r.t === t);
+    if (ofType.length && !ofType.some(r => r.lv === p.level))
+      miss[p.label + " (" + LEVEL_NAME[p.level] + ")"] = 1;
+  });
+  const m = Object.keys(miss);
+  if (m.length) out.push("The sketch has no room to match " + m.join(", ") +
+    " - label that room on the right floor of the sketch, or fix the photo's floor.");
+  return out;
+}
+/* Outbuilding photos with no outbuilding drawn have no row or gross building
+   area to sit beside; with several buildings, each photo has to say which. */
+function outbNotes(){
+  const out = [];
+  const outbs = st.areas.filter(a => a.closed && a.type === "outb");
+  const pics = PH.filter(p => p.slot === OUTB_SLOT);
+  if (pics.length && !outbs.length){
+    out.push("There " + (pics.length === 1 ? "is an outbuilding photo" : "are " + pics.length + " outbuilding photos") +
+      " but no outbuilding on the sketch - draw it and set Counts toward to Outbuilding, so it gets its own " +
+      "row and gross building area in the report.");
+    return out;
+  }
+  const list = outbs.map(a => ({ name:a.name, type:a.type }));
+  outbs.forEach((a, i) => {
+    if (!pics.some(p => outbOfPhoto(p, list) === i))
+      out.push(a.name + " is on the sketch but has no photo tagged with its name.");
+  });
+  const lost = pics.filter(p => outbOfPhoto(p, list) < 0);
+  if (lost.length) out.push(lost.length + " outbuilding photo" + (lost.length === 1 ? "" : "s") + " (" +
+    lost.slice(0, 3).map(p => p.label || "untitled").join(", ") + ") " + (lost.length === 1 ? "does" : "do") +
+    " not say which building - tag " + (lost.length === 1 ? "it" : "each") + " with the building's name " +
+    "from the Outbuildings tags.");
+  return out;
+}
 let exArmed = false;
 async function exportPreflight(){
   const out = { problems: [], notes: [], blocking: false };
@@ -6400,6 +6787,9 @@ async function exportPreflight(){
     if (r.got < r.need) out.problems.push((r.need - r.got) + " required Data field" +
       (r.need - r.got===1?" is":"s are") + " still unanswered.");
   } catch(_){}
+
+  try { levelNotes().forEach(t => out.notes.push(t)); } catch(_){}
+  try { outbNotes().forEach(t => out.notes.push(t)); } catch(_){}
 
   /* counts the Data screen carries versus what the sketch now says */
   try {
@@ -6628,7 +7018,7 @@ async function cloudPushPhotos(){
   rows.forEach(r => {
     if (!r.job || !r.cloudAsset) return;
     (byJob[r.job] = byJob[r.job] || []).push({
-      assetId: r.cloudAsset, slot: r.slot, label: r.label || "", note: r.note || "",
+      assetId: r.cloudAsset, slot: r.slot, label: r.label || "", note: r.note || "", level: r.level || null,
       ord: r.ord || 0, ext: r.ext || "jpg", type: r.type || "image/jpeg"
     });
   });
@@ -6645,7 +7035,7 @@ async function cloudPushPhotos(){
 async function cloudRestorePhotos(c){
   const list = (c && c.photoAssets) || [];
   if (!list.length || !CAP.assets) return 0;
-  const keepSlot = curSlot, keepLabel = curLabel;
+  const keepSlot = curSlot, keepLabel = curLabel, keepLevel = curLevel;
   let n = 0;
   list.slice().sort((a, b) => (a.ord || 0) - (b.ord || 0));
   for (let i = 0; i < list.length; i++){
@@ -6655,7 +7045,7 @@ async function cloudRestorePhotos(c){
       const res = await fetch("/_blob/" + a.assetId);
       if (!res.ok) continue;
       const blob = await res.blob();
-      curSlot = a.slot; curLabel = a.label || "";
+      curSlot = a.slot; curLabel = a.label || ""; curLevel = a.level || "";
       await addFiles([new File([blob], "p." + (a.ext || "jpg"), { type: a.type || "image/jpeg" })]);
       const last = PH[PH.length - 1];
       if (last){
@@ -6666,7 +7056,7 @@ async function cloudRestorePhotos(c){
       n++;
     } catch(_){}
   }
-  curSlot = keepSlot; curLabel = keepLabel;
+  curSlot = keepSlot; curLabel = keepLabel; curLevel = keepLevel;
   savePhotoMeta();
   return n;
 }
@@ -6824,6 +7214,24 @@ async function sendHandoff(){
   const btn = $("shSend");
   btn.disabled = true;
   try {
+    /* Sending is the end of the inspection, the same as Export: finalize the
+       sketch and draw its picture first. Sends went without it, and the
+       computer then built a package with no sketch in it. */
+    let warn = "";
+    const closedN = st.areas.filter(a => a.closed).length;
+    const openN = st.areas.filter(a => !a.closed).length;
+    if (!FINAL && closedN){
+      if (openN) warn = " The sketch was NOT finalized - " + openN + " area" + (openN>1?"s are":" is") +
+                        " still open - so the report gets no sketch areas.";
+      else finalizeSketch();
+    }
+    if (FINAL && closedN && !PH.some(p => p.slot === "SketchImageList")){
+      note.textContent = "Drawing the sketch…";
+      try { await sketchToPhoto(); }
+      catch(e){ warn += " The sketch picture could not be drawn (" +
+                        ((e && (e.message || e.code)) || "unknown") + ") - the computer will draw it when you collect."; }
+    }
+    try { const ln = levelNotes().concat(outbNotes()); if (ln.length) warn += " " + ln.join(" "); } catch(_){}
     // photos first, so the manifest can point at them
     const files = [];
     for (let i = 0; i < PH.length; i++){
@@ -6835,7 +7243,7 @@ async function sendHandoff(){
       const bytes = (await photoBytes(p)).data;
       const up = await CAP.assets.upload(
         new File([bytes], name, { type: (p.blob && p.blob.type) || "image/jpeg" }));
-      files.push({ assetId: up.id, file: name, slot: p.slot, label: p.label || null,
+      files.push({ assetId: up.id, file: name, slot: p.slot, label: p.label || null, level: p.level || null,
                    note: p.note || null, takenAt: p.takenAt, width: p.w, height: p.h,
                    source: p.auto ? "sketch" : "camera" });
     }
@@ -6864,7 +7272,7 @@ async function sendHandoff(){
     note.textContent = "Sent — " + files.length + " photo" + (files.length===1?"":"s") +
       " and the inspection, at " + new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" }) +
       ". It is in the list below now; your partner sees it when they open this page signed in, " +
-      "or press Refresh.";
+      "or press Refresh." + warn;
     /* The list below used to wait for a live update to show the send, and some
        views never get one - so it looked as if nothing had gone. */
     loadHandoffs();
@@ -6909,19 +7317,47 @@ async function collectHandoff(h, kind){
       got.push(list[i]);
     }
 
+    /* An inspection sent before its sketch picture was drawn - not finalized,
+       or reopened and sent - arrives with the outline but no picture, and
+       Appraise-It gets no sketch. The outline is all the picture is made from,
+       so draw it here. */
+    let drewSketch = false, sketchErr = "";
+    if (kind === "mismo" && !got.some(f => f.slot === "SketchImageList")){
+      const areas = ((payload.sketch && payload.sketch.areas) || [])
+        .filter(a => (a.points || []).length > 2).map(areaFromExport);
+      if (areas.length){
+        note.textContent = "Drawing the sketch…";
+        try {
+          const pic = await drawSketchFrom(areas);
+          if (!pic) throw new Error("nothing was drawn");
+          const file = safeName((payload.fileNumber || "inspection") + "_Sketch_Sketch") +
+                       "_" + (got.length + 1) + ".png";
+          entries.push({ name: dir + file, data: await blobBytes(pic.blob) });
+          got.push({ file, slot: "SketchImageList", label: "Sketch", note: null,
+                     takenAt: new Date().toISOString(), width: pic.w, height: pic.h,
+                     source: "sketch" });
+          drewSketch = true;
+        } catch(e){ sketchErr = (e && (e.message || e.code)) || "unknown error"; }
+      }
+    }
+
     if (kind === "mismo"){
       addDwellingCopies(got, entries, dir, payload.fileNumber);
+      addOutbuildingCopies(got, entries, dir, payload.fileNumber, payload.sketch && payload.sketch.areas);
       entries.unshift({ name: "Report.xml",
                         data: new TextEncoder().encode(mismoReport(payload, got)) });
       fn = safeName(h.fileNumber || "inspection") + "-uad36.zip";
       ok = "Saved the package (" + got.length + " photo" + (got.length===1?"":"s") +
-           ") — open it in Appraise-It the same way you open a DataMaster file.";
+           ") — open it in Appraise-It the same way you open a DataMaster file." +
+           (drewSketch ? " The sketch picture was missing from what the iPad sent, so it was drawn here from the outline." : "") +
+           (sketchErr ? " The sketch picture was missing and could not be drawn (" + sketchErr + ") - the report will have no sketch." : "") +
+           (!got.some(f => f.slot === "SketchImageList") && !sketchErr ? " This inspection has no sketch." : "");
     } else {
       // rebuild the manifest in the same shape the Export button writes
       const bySlot = {};
       got.forEach(f => {
         (bySlot[f.slot] = bySlot[f.slot] || []).push({
-          file: f.file, label: f.label, note: f.note,
+          file: f.file, label: f.label, note: f.note, level: f.level || null,
           takenAt: f.takenAt, width: f.width, height: f.height, source: f.source
         });
       });
