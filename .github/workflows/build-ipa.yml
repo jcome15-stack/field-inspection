@@ -1,8 +1,11 @@
 name: Build iPad app
 
+# A new index.html alone does not need a new app: the installed app fetches it
+# by itself. Anything else that changes (or Run workflow) builds the app.
 on:
   push:
     branches: [ main ]
+    paths-ignore: [ 'index.html' ]
   workflow_dispatch:
 
 jobs:
@@ -19,8 +22,13 @@ jobs:
       - name: Put the app page in place
         run: |
           mkdir -p www
-          if [ -f index.html ]; then cp index.html www/index.html; fi
-          test -f www/index.html || { echo "index.html is missing - upload it to the repository"; exit 1; }
+          test -f index.html || { echo "index.html is missing - upload it to the repository"; exit 1; }
+          if [ -f loader.html ]; then
+            cp loader.html www/index.html     # the starter page: fetches the newest app from GitHub
+            cp index.html  www/app.html       # built-in copy, for a first start with no signal
+          else
+            cp index.html www/index.html
+          fi
 
       - name: Install
         run: npm install
