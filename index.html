@@ -5479,9 +5479,21 @@ const STANDALONE = typeof claude === "undefined" || !claude || typeof claude.use
    sheet - Save to Files puts it in iCloud Drive, where the computer sees it. */
 const NATIVE = !!(typeof window !== "undefined" && window.Capacitor &&
   typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+/* The installed app loads none of Capacitor's own JavaScript - the iPad side
+   provides only its bridge, Capacitor.nativePromise(plugin, method, options).
+   Looking for Capacitor.Plugins.Camera found nothing there, so the camera
+   quietly fell back to the web one, which never keeps a copy in Photos, and
+   saving a package failed the same way. Calls now go straight through the
+   bridge. ("then" stays undefined so the object is never taken for a promise.) */
 function nativePlugin(n){
   const C = window.Capacitor || {};
-  return (C.Plugins && C.Plugins[n]) || (typeof C.registerPlugin === "function" ? C.registerPlugin(n) : null);
+  if (C.Plugins && C.Plugins[n]) return C.Plugins[n];
+  if (typeof C.registerPlugin === "function") return C.registerPlugin(n);
+  if (typeof C.nativePromise === "function"){
+    return new Proxy({}, { get: (_, m) => (typeof m !== "string" || m === "then") ? undefined
+                                          : (o => C.nativePromise(n, m, o || {})) });
+  }
+  return null;
 }
 function blobToB64(blob){
   return new Promise((res, rej) => {
@@ -5655,6 +5667,12 @@ async function nativeShoot(){
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     await addFiles([new File([u8], "camera." + (fmt === "jpeg" ? "jpg" : fmt), { type: "image/" + fmt })]);
+    /* say whether the copy in Photos was made - it is the whole point of it */
+    const n = $("phNote");
+    if (r && r.saved === true) n.textContent = (n.textContent ? n.textContent + " " : "") + "A copy is in your Photos library.";
+    else if (r && r.saved === false) n.textContent = (n.textContent ? n.textContent + " " : "") +
+      "It was NOT copied to your Photos library - in the iPad's Settings, open Field Inspection, " +
+      "then Photos, and choose Add Photos Only.";
   } catch(e){
     const m = (e && (e.message || e.code)) || "";
     if (!/cancel/i.test(m)) $("phNote").textContent = "The camera did not return a photo (" + (m || "unknown") + ").";
