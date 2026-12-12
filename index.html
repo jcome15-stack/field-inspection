@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="fi-version" content="v84 - Dec 12 2026"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="fi-version" content="v85 - Dec 12 2026"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
 <title>Field Inspection</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
@@ -1048,6 +1048,66 @@ function openAtWall(a, i){
     a.pen = a.pts.length - 1;
     return true;
   }
+  /* a wall from the middle of an open outline: the outline is left in two
+     pieces, each exactly where it was. They share a join id, and walls drawn
+     from one piece that reach the other's loose end weld them back together. */
+  const fillTo = (arr, len, v) => { const o = (arr || []).slice(0, len); while (o.length < len) o.push(v); return o; };
+  const rot = fillTo(a.dimRot, n - 1, 0), off = fillTo(a.dimOff, n - 1, null), hide = fillTo(a.dimHide, n - 1, false);
+  const b = mkArea(a.name, a.type);
+  if (a.level) b.level = a.level;
+  b.pts = a.pts.slice(i + 1);
+  b.dimRot = rot.slice(i + 1); b.dimOff = off.slice(i + 1); b.dimHide = hide.slice(i + 1);
+  b.pen = 0;
+  a.pts = a.pts.slice(0, i + 1);
+  a.dimRot = rot.slice(0, i); a.dimOff = off.slice(0, i); a.dimHide = hide.slice(0, i);
+  a.pen = a.pts.length - 1;
+  a.joinId = b.joinId = a.joinId || ("j" + a.id);
+  st.areas.splice(st.areas.indexOf(a) + 1, 0, b);
+  return "split";
+}
+/* After a wall goes down: if the pen has reached a loose end of another piece
+   of the same outline, the two become one again - and if that brings the ends
+   together, the outline closes as usual. */
+function maybeJoin(a){
+  if (!a || a.closed || !a.joinId || a.pts.length < 1) return false;
+  const last = a.pts.length - 1, pen = penAt(a);
+  if (pen !== last && pen !== 0) return false;
+  const P = a.pts[pen];
+  const near = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) <= 0.5;
+  for (const b of st.areas){
+    if (b === a || b.closed || b.joinId !== a.joinId || !b.pts.length) continue;
+    const bs = b.pts[0], be = b.pts[b.pts.length - 1];
+    let pts = null, rot, off, hide;
+    const nb = b.pts.length - 1;
+    const R = arr => { const o = []; for (let k = 0; k < nb; k++) o.push(arr && k < arr.length ? arr[k] : undefined); return o; };
+    const bRot = R(b.dimRot).map(v => v || 0), bOff = R(b.dimOff).map(v => v || null), bHide = R(b.dimHide).map(v => !!v);
+    if (near(P, bs)){ pts = b.pts; rot = bRot; off = bOff; hide = bHide; }
+    else if (near(P, be)){ pts = b.pts.slice().reverse(); rot = bRot.reverse(); off = bOff.reverse(); hide = bHide.reverse(); }
+    else continue;
+    /* pts now walks away from P */
+    const aRot = a.dimRot.slice(0, last), aOff = a.dimOff.slice(0, last), aHide = (a.dimHide || []).slice(0, last);
+    while (aRot.length < last) aRot.push(0);
+    while (aOff.length < last) aOff.push(null);
+    while (aHide.length < last) aHide.push(false);
+    if (pen === last){
+      a.pts = a.pts.concat(pts.slice(1));
+      a.dimRot = aRot.concat(rot); a.dimOff = aOff.concat(off); a.dimHide = aHide.concat(hide);
+      a.pen = a.pts.length - 1;
+    } else {
+      const back = pts.slice().reverse();          // ends at P
+      a.pts = back.slice(0, -1).concat(a.pts);
+      a.dimRot = rot.slice().reverse().concat(aRot);
+      a.dimOff = off.slice().reverse().concat(aOff);
+      a.dimHide = hide.slice().reverse().concat(aHide);
+      a.pen = 0;
+    }
+    b.rooms.forEach(r => a.rooms.push(r));
+    const keep = st.areas[st.active];
+    st.areas.splice(st.areas.indexOf(b), 1);
+    st.active = Math.max(0, st.areas.indexOf(keep));
+    if (!st.areas.some(x => x !== a && x.joinId === a.joinId)) delete a.joinId;
+    return true;
+  }
   return false;
 }
 /* Remove a wall and close the gap by sliding the rest back along it, so the
@@ -1775,23 +1835,23 @@ function movePen(i){
     : i === 0 ? "Carrying on backwards from the start \u2014 walk round the other way"
     : "Carrying on from corner " + (i+1) + " \u2014 new walls go in here";
 }
+/* An outline started on the sketch is just walls until it closes - then the bar
+   asks what it is. Nothing is counted, and finalizing waits, until it has a name. */
+const UNNAMED = "Unnamed area";
 function startAreaAt(pt){
   if (lockedStop()) return;
   const s = snapPoint(pt);
   const v = $("aPreset").value;
-  const name = v === "__custom" ? "Area " + (st.areas.length+1) : v;
-  const a = mkArea(name, inferType(name));
+  const name = UNNAMED;
+  const a = mkArea(name, "gla");
   a.pts[0] = { x:+s.x.toFixed(2), y:+s.y.toFixed(2) };
   st.areas.push(a); st.active = st.areas.length-1;
   sel = null; selBar(); selWall = -1; wallPanel(); $("closebar").hidden = true;
-  $("nbWhat").textContent = s.kind === "corner" ? "From corner" : s.kind === "wall" ? "On wall" : "New area";
-  $("nbName").value = v;
-  $("newbar").hidden = false;
+  $("newbar").hidden = true;
   setMode("draw"); syncAreaFields(); areaList(); segList(); roomList(); draw(); save();
-  $("hint").textContent = s.kind === "corner"
-    ? "Started on that corner — now add walls"
-    : s.kind === "wall" ? "Started on that wall — now add walls"
-    : "Started here — now add walls";
+  $("hint").textContent = (s.kind === "corner" ? "Started on that corner"
+    : s.kind === "wall" ? "Started on that wall" : "Started here") +
+    " — draw the walls; you name it when the box closes";
 }
 $("nbName").onchange = () => {
   const a = cur(); if (!a) return;
@@ -1828,7 +1888,7 @@ function openCloseBar(a, gap){
   $("cbWhat").textContent = "Closed · " + area(a).toFixed(0) + " sq ft" +
     (gap > 0.02 ? " · trimmed " + ftin(gap) : "");
   const opt = Array.from($("cbName").options).find(o => o.value === a.name);
-  $("cbName").value = opt ? a.name : "__custom";
+  $("cbName").value = a.name === UNNAMED ? "" : opt ? a.name : "__custom";
   $("newbar").hidden = true;
   $("closebar").hidden = false;
 }
@@ -1975,6 +2035,7 @@ $("bAdd").onclick = () => {
   }
   $("drawNote").textContent = "";
   $("newbar").hidden = true;          // committed to this area now
+  if (maybeJoin(a)) $("drawNote").textContent = "Joined back into one outline - carry on, or tap Close area when the ends meet.";
   maybeAutoClose(a);
   selWall = -1; wallPanel(); segList(); areaList(); syncAreaFields();
   draw(); hintText(); save();
@@ -2060,9 +2121,7 @@ function wallPanel(){
   $("wselInfo").textContent = "Wall " + (selWall+1) + " — " + ft1(len) + " ft, " +
     fmtBearing(bearingOf(a,selWall)) + (closing ? " · this is the closing wall" : "");
   $("wDel").disabled = closing || a.pts.length < 2;
-  $("wGap").disabled = !a.closed && !(selWall === 0 || selWall === a.pts.length - 2);
-  $("wGap").title = $("wGap").disabled
-    ? "This outline is still open - only its first or last wall can be taken out" : "";
+  $("wGap").disabled = false;
   /* the panel sits below the keypad; bring it into view, and bring the tools
      back if they were put away */
   if (document.body.classList.contains("notools")){
@@ -2101,16 +2160,20 @@ $("wGap").onclick = () => {
   const a = cur(); if (!a || selWall < 0) return;
   const p1 = a.pts[selWall], p2 = a.pts[(selWall + 1) % a.pts.length];
   const len = ft1(Math.hypot(p2.x - p1.x, p2.y - p1.y));
-  if (!openAtWall(a, selWall)){
-    $("drawNote").textContent = "That wall is in the middle of an outline that is still open - only its first or last wall can be taken out.";
-    return;
-  }
+  const how = openAtWall(a, selWall);
+  if (!how){ $("drawNote").textContent = "That wall could not be taken out."; return; }
   selWall = -1; $("closebar").hidden = true; pieces = [];
   setMode("draw");
   wallPanel(); segList(); areaList(); syncAreaFields(); penBar(); draw(); hintText(); save();
-  $("hint").textContent = "The " + len + " ft wall is out - draw the new walls from the red end, then Close area";
-  $("drawNote").textContent = "Wall removed and the outline left open there. Draw the new walls from the marked loose end " +
-    "(tap the other loose end to start from that side instead), then tap Close area to join up.";
+  if (how === "split"){
+    $("hint").textContent = "The " + len + " ft wall is out - the outline is in two pieces until you draw across the gap";
+    $("drawNote").textContent = "Wall removed. Nothing else moved: the outline is now in two pieces. Draw the new walls from the " +
+      "marked loose end; when they reach the other piece's end, the two join back into one outline.";
+  } else {
+    $("hint").textContent = "The " + len + " ft wall is out - draw the new walls from the red end, then Close area";
+    $("drawNote").textContent = "Wall removed and the outline left open there. Draw the new walls from the marked loose end " +
+      "(tap the other loose end to start from that side instead), then tap Close area to join up.";
+  }
 };
 $("wDone").onclick = () => pickWall(-1);
 
@@ -2506,6 +2569,7 @@ cv.addEventListener("pointerup", () => {
         if (a.dimHide) a.dimHide.pop();
       } else {
         $("newbar").hidden = true;
+        maybeJoin(a);
         maybeAutoClose(a);
       }
     }
@@ -3126,7 +3190,7 @@ const firstRun = loadJobsIndex();
 if (!load() && firstRun) seed();     // the example house only on a fresh install
 sortSelect("rmName");
 $("nbName").innerHTML = $("aPreset").innerHTML;   // one list, three places
-$("cbName").innerHTML = $("aPreset").innerHTML;
+$("cbName").innerHTML = '<option value="" disabled>What is this area?</option>' + $("aPreset").innerHTML;
 /* ------------------------------------------------------------- keypad --- */
 /* The dimension boxes are driven from the pad beside them, so the iPad's own
    keyboard never opens and the drawing never jumps. "Keyboard" hands the boxes
@@ -3589,6 +3653,12 @@ function deriveFromSketch(){
 }
 
 function finalizeSketch(){
+  const unnamed = st.areas.filter(a => a.closed && a.name === UNNAMED).length;
+  if (unnamed){
+    $("finalNote").textContent = unnamed + " closed area" + (unnamed > 1 ? "s have" : " has") +
+      " no name yet - tap " + (unnamed > 1 ? "each" : "it") + " and choose what it is (Areas tab, or the bar that shows when it closes), then finalize.";
+    return;
+  }
   const open = st.areas.filter(a => !a.closed).length;
   const closed = st.areas.filter(a => a.closed).length;
   if (!closed){
