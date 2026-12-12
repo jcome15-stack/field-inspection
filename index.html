@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="fi-version" content="v83 - Dec 12 2026"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="fi-version" content="v84 - Dec 12 2026"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
 <title>Field Inspection</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
@@ -599,10 +599,10 @@ input.kpon{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
           <button class="btn sm" id="wDone" style="flex:0 0 64px">Done</button>
         </div>
         <div class="row" style="margin-top:6px">
-          <button class="btn sm cau" id="wGap" style="flex:1">Remove wall, leave gap</button>
-          <button class="btn sm cau" id="wDel" style="flex:1">Delete &amp; close up</button>
+          <button class="btn sm cau" id="wGap" style="flex:1">Delete wall</button>
+          <button class="btn sm cau" id="wDel" hidden>Delete &amp; close up</button>
         </div>
-        <div class="note" style="margin-top:6px"><b>Remove wall, leave gap</b> takes the wall out and leaves the outline open there, the rest exactly where it was - draw the real walls (a garage jog, say) from the loose end and Close area on the other. <b>Delete &amp; close up</b> pulls the outline together as though the wall was never drawn. Swinging pivots the wall on its start point and carries the rest along.</div>
+        <div class="note" style="margin-top:6px"><b>Delete wall</b> takes out just that wall - every other wall stays exactly where it is, and the outline is left open there. Draw the real walls (a garage jog, say) from the loose end, then tap Close area. Swinging pivots the wall on its start point and carries the rest along.</div>
       </div>
 
       <div class="sect">Walls in this area</div>
