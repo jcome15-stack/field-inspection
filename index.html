@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="fi-version" content="v85 - Dec 12 2026"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="fi-version" content="v87 - Dec 15 2026"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><style>html{touch-action:manipulation}:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
 <title>Field Inspection</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
@@ -132,7 +132,7 @@ canvas{display:block; width:100%; height:100%}
    app's own mode, not only the browser's: Safari drops its full screen on a
    downward swipe, and the sketch no longer drops with it. Only the Exit button
    on the drawing ends it. */
-html,body{overscroll-behavior:none}
+html,body{overscroll-behavior:none; touch-action:manipulation}
 body.imm .bar{display:none}
 body.imm .work{height:100%}
 /* the tools rail narrows in full screen, and can be put away altogether */
@@ -311,6 +311,12 @@ button, input, select{font-family:var(--f-sans); font-size:14px}
   border:1px solid var(--line); border-radius:999px; padding:2px 8px;
 }
 .slothead .sq.warn{color:var(--warn); border-color:var(--warn)}
+.slotcam{
+  flex:0 0 auto; width:44px; height:36px; display:inline-flex; align-items:center; justify-content:center;
+  border:1px solid var(--line); border-radius:9px; background:var(--paper); color:var(--accent);
+  cursor:pointer; padding:0;
+}
+.slotcam svg{width:22px; height:22px}
 .pgrid{
   display:grid; grid-template-columns:repeat(auto-fill,minmax(104px,1fr));
   gap:7px; padding:0 13px 13px;
@@ -833,6 +839,7 @@ input.kpon{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent)}
       <button class="btn sm" id="phExport" style="flex:1">Export photos</button>
     </div>
     <div class="row">
+      <button class="btn go" id="nSend" style="flex:1" hidden>Send this inspection</button>
       <button class="btn go" id="mmExport" style="flex:1">Export MISMO for Appraise-It</button>
     </div>
     <div class="row" id="phFixRow" hidden>
@@ -1770,14 +1777,24 @@ function selBar(){
   $("selName").hidden = true;
   hintText();
 }
-function selStep(d){ if (sel){ setRot(sel, getRot(sel)+d); draw(); selBar(); save(); } }
+function selStep(d){ if (sel){ setRot(sel, getRot(sel)+d); draw(); selBar(); save(); lockedLabelEdit(); } }
+/* after the sketch is finalized, a moved or turned label redraws the report's
+   sketch picture a moment later, so the report shows the text where it now is */
+let labelRedraw = null;
+function lockedLabelEdit(){
+  if (!isLocked()) return;
+  clearTimeout(labelRedraw);
+  labelRedraw = setTimeout(() => {
+    sketchToPhoto().then(() => { renderPhotos(); }, () => {});
+  }, 1500);
+}
 $("selL90").onclick = () => selStep(-90);
 $("selR90").onclick = () => selStep(90);
-$("selZero").onclick = () => { if (sel){ setRot(sel,0); draw(); selBar(); save(); } };
-$("selHome").onclick = () => { if (sel){ homeLabel(sel); draw(); save(); } };
+$("selZero").onclick = () => { if (sel){ setRot(sel,0); draw(); selBar(); save(); lockedLabelEdit(); } };
+$("selHome").onclick = () => { if (sel){ homeLabel(sel); draw(); save(); lockedLabelEdit(); } };
 $("selDone").onclick = () => { sel=null; selBar(); draw(); };
 $("selDel").onclick = () => {
-  if (!sel) return;
+  if (!sel || lockedStop()) return;
   const {kind,ai,i} = parseKey(sel);
   if (kind === "room") st.areas[ai].rooms.splice(i,1);
   else setHidden(sel, true);
@@ -1788,7 +1805,7 @@ $("selDel").onclick = () => {
   $("hint").textContent = was;
 };
 $("selRen").onclick = () => {
-  if (!sel) return;
+  if (!sel || lockedStop()) return;
   const inp = $("selName");
   inp.hidden = false;
   inp.value = parseKey(sel).kind === "cap" ? keyArea(sel).name : labelText(sel);
@@ -2502,7 +2519,10 @@ cv.addEventListener("pointerdown", e => {
       }
     }
   }
-  const h = isLocked() ? null : labelAt(pt);
+  /* Words and dimensions can be moved and turned after finalizing - they are
+     only where the text sits, not what was measured - and the report's sketch
+     picture is redrawn to match. */
+  const h = labelAt(pt);
   if (h){
     sel = h.key;
     g = { t:"move", key:h.key, lx:pt.x, ly:pt.y };
@@ -2595,7 +2615,12 @@ cv.addEventListener("pointerup", () => {
     selBar(); save(); return;
   }
   const wasMove = g.t === "move" ? g.key : null;
+  const wasRot = g.t === "rot";
   g = null; areaSnap = null;
+  if ((wasMove || wasRot) && isLocked()){        // finalized: the text moves, nothing is re-counted
+    sel = wasMove || sel; selBar(); draw(); save(); lockedLabelEdit();
+    return;
+  }
   if (wasMove){
     const r = reassign(wasMove);
     sel = r.key;
@@ -3988,7 +4013,20 @@ toolsPaint();
 /* A finger dragging on the plan is drawing or panning, never a page gesture -
    without this Safari read a downward drag as "leave full screen" or "scroll". */
 cv.addEventListener("touchmove", e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
-document.addEventListener("gesturestart", e => { if (e.target === cv) e.preventDefault(); });
+document.addEventListener("gesturestart", e => { if (e.target === cv || NATIVE) e.preventDefault(); });
+/* The iPad can leave the whole page shifted a little after the keyboard, a turn
+   or a zoom - the screen looks right but every tap lands just below what it
+   hits, so buttons only respond at their top edge. The page never scrolls on
+   purpose, so it is put straight back. */
+function unshift(){
+  if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+  const se = document.scrollingElement;
+  if (se && (se.scrollTop || se.scrollLeft)){ se.scrollTop = 0; se.scrollLeft = 0; }
+}
+window.addEventListener("scroll", unshift, { passive:true });
+document.addEventListener("focusout", () => setTimeout(unshift, 60));
+window.addEventListener("orientationchange", () => setTimeout(unshift, 350));
+if (window.visualViewport) window.visualViewport.addEventListener("resize", () => setTimeout(unshift, 60));
 $("fsBtn").onclick = async () => {
   const el = fsEl();
   if (fsOn() || document.body.classList.contains("imm")){
@@ -5504,6 +5542,20 @@ function renderSlot(k){
     '<span class="sq' + (min && mine.length < min ? " warn" : "") + '">' +
     mine.length + (min ? " / " + min : "") + '</span>';
   head.onclick = () => { curSlot = k; curLabel = ""; renderPhotos(); savePhotoMeta(); };
+  /* a camera on every box: the same as Take photo, filed straight into this box */
+  const cam = document.createElement("button");
+  cam.type = "button"; cam.className = "slotcam";
+  cam.setAttribute("aria-label", "Take a photo for " + SLOT_NAME[k]);
+  cam.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/>' +
+    '<circle cx="12" cy="13" r="3.5"/></svg>';
+  cam.onclick = e => {
+    e.stopPropagation();
+    if (curSlot !== k){ curSlot = k; curLabel = ""; }
+    renderPhotos(); savePhotoMeta();
+    $("phShoot").click();
+  };
+  head.appendChild(cam);
   box.appendChild(head);
 
   if (mine.length){
@@ -5895,12 +5947,24 @@ async function nativeShoot(){
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     await addFiles([new File([u8], "camera." + (fmt === "jpeg" ? "jpg" : fmt), { type: "image/" + fmt })]);
-    /* say whether the copy in Photos was made - it is the whole point of it */
+    /* The copy in Photos is the whole point. If the camera's own save did not go
+       through, the app saves it itself (the Media add-on), and says plainly
+       which happened - with the reason if neither worked. */
     const n = $("phNote");
-    if (r && r.saved === true) n.textContent = (n.textContent ? n.textContent + " " : "") + "A copy is in your Photos library.";
-    else if (r && r.saved === false) n.textContent = (n.textContent ? n.textContent + " " : "") +
-      "It was NOT copied to your Photos library - in the iPad's Settings, open Field Inspection, " +
-      "then Photos, and choose Add Photos Only.";
+    const say = t => { n.textContent = (n.textContent ? n.textContent + " " : "") + t; };
+    if (r && r.saved === true) say("A copy is in your Photos library.");
+    else {
+      try {
+        const media = nativePlugin("Media");
+        if (!media) throw new Error("this copy of the app cannot reach Photos");
+        await media.savePhoto({ path: "data:image/" + fmt + ";base64," + (r.base64String || "") });
+        say("A copy is in your Photos library.");
+      } catch(e2){
+        say("It was NOT copied to your Photos library (" + ((e2 && (e2.message || e2.code)) || "unknown") +
+            "). In the iPad's Settings, open Field Inspection, then Photos, and choose Add Photos Only " +
+            "(or Full Access), then try again.");
+      }
+    }
   } catch(e){
     const m = (e && (e.message || e.code)) || "";
     if (!/cancel/i.test(m)) $("phNote").textContent = "The camera did not return a photo (" + (m || "unknown") + ").";
@@ -7060,9 +7124,13 @@ function showChecks(r){
     r.notes.join("\n");
 }
 
-$("mmExport").onclick = async () => {
+/* In the installed app "Send this inspection" is the same package, handed to
+   the share menu with the shared iCloud Drive folder in mind: Save to Files,
+   pick the folder once, and the iPad offers it again after that. Both
+   partners' computers see the folder through iCloud for Windows. */
+async function runExport(send){
   const note = $("phNote");
-  note.textContent = "Checking the inspection…";
+  note.textContent = send ? "Getting the inspection ready to send…" : "Checking the inspection…";
   const pre = await exportPreflight();
   showChecks(pre);
   renderPhotos();
@@ -7079,15 +7147,21 @@ $("mmExport").onclick = async () => {
   let built;
   try { built = await buildMismo(); }
   catch(e){ note.textContent = "Could not build it: " + (e && e.message); return; }
+  if (send) note.textContent = "In the menu that opens, tap Save to Files, then your shared Inspections folder in iCloud Drive.";
   await offerSave(safeName(D.FileNumber || "inspection") + "-uad36.zip", built.blob,
-    "Saved the package (" + sizeText(built.blob) + ", " + built.count + " photo" +
+    (send ? "Sent: " + safeName(D.FileNumber || "inspection") + "-uad36.zip (" + sizeText(built.blob) + ", " +
+            built.count + " photo" + (built.count === 1 ? "" : "s") + "). If you saved it in the shared " +
+            "folder, it shows up on both computers in iCloud Drive - import it into Appraise-It from there."
+          : "Saved the package (" + sizeText(built.blob) + ", " + built.count + " photo" +
     (built.count === 1 ? "" : "s") + ") \u2014 open it in Appraise-It the same way you open a " +
-    "DataMaster file." + readWarn(built) +
+    "DataMaster file.") + readWarn(built) +
     (built.count ? "" : "  No photos went in at all, and without the sketch exhibit the " +
                         "report gets no plan either \u2014 check the Photos screen and " +
                         "finalize the sketch before exporting."));
   renderPhotos();
-};
+}
+$("mmExport").onclick = () => runExport(false);
+$("nSend").onclick = () => runExport(true);
 
 /* ============================================================ HANDOFF === */
 /* Sending an inspection to a partner who is not on this network. The asset
@@ -7106,6 +7180,7 @@ async function initCaps(){
        the account backup have nothing to talk to - packages go by Files */
     if (NATIVE){
       ["scH", "shBox", "jobBackPhotos"].forEach(id => { const el = $(id); if (el) el.hidden = true; });
+      $("nSend").hidden = false; $("mmExport").hidden = true;   // one button, named for what it is for
     }
     capsReady = true;
     renderShare(); renderCaps(); cloudLine("");
